@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Build and test with two compilers. Different compilers warn about
+  # different things, so passing both with -Werror is a stronger bar.
+  build-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        type: [Debug, Release]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.type }}
+      - name: Build
+        run: cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  # Runtime bug finders: buffer overflows, use-after-free, leaks (ASan)
+  # and undefined behaviour such as signed overflow (UBSan).
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Newer kernels randomise more address bits than some ASan runtimes
+      # expect, which crashes ASan at startup. 28 bits is the known fix.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make asan
+
+  valgrind:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: make valgrind
+
+  # Static analysis and formatting.
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Pin the tools to Ubuntu 24.04's packages (clang 18) so local runs
+      # and CI agree on formatting.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cppcheck clang clang-tidy clang-format shellcheck
+      - name: clang-format
+        run: make format-check
+      - name: clang-tidy
+        run: CC=clang make tidy BUILD=build-tidy
+      - name: cppcheck
+        run: make cppcheck
+      - name: shellcheck
+        run: shellcheck tests/integration.sh
+      - name: systemd unit
+        run: systemd-analyze verify systemd/sysmon.service 2>&1 | grep -v 'is not executable' | (! grep .)

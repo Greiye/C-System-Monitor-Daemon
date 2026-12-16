@@ -1,0 +1,58 @@
+# sysmon.service - run sysmond under systemd.
+#
+# Install:  sudo cmake --install build   (copies binaries + this file)
+#           sudo systemctl daemon-reload
+#           sudo systemctl enable --now sysmon
+# Read:     sudo sysmonctl              (socket is 0660, owned by the service)
+# Logs:     journalctl -u sysmon -f
+[Unit]
+Description=sysmon-c system monitor daemon
+Documentation=https://github.com/Greiye/sysmon-c
+
+[Service]
+# Type=notify: systemd waits for our READY=1 before calling the unit
+# "started", so dependent units never race a half-initialised daemon.
+Type=notify
+ExecStart=/usr/local/bin/sysmond --interval 5 --socket /run/sysmon/sysmon.sock
+# SIGHUP reopens --log files (logrotate). With journald logging it is a no-op.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2s
+# If the main loop ever hangs, the missing WATCHDOG=1 pings make systemd
+# kill and restart us. sysmond pings at half this period.
+WatchdogSec=30s
+
+# --- Least privilege -------------------------------------------------------
+# A throwaway unprivileged user, created on start and gone on stop.
+DynamicUser=yes
+# Creates /run/sysmon owned by that user; removed when the service stops.
+RuntimeDirectory=sysmon
+RuntimeDirectoryMode=0755
+
+# --- Sandboxing (check with: systemd-analyze security sysmon) --------------
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

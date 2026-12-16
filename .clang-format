@@ -1,0 +1,10 @@
+# Linux-kernel-ish style: 4-space indent, 80 columns, braces on own line
+# for functions only.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 80
+BreakBeforeBraces: Linux
+AllowShortIfStatementsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+IndentCaseLabels: false
+SortIncludes: false

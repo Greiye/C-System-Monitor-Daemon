@@ -1,0 +1,28 @@
+# Static analysis. bugprone-* and cert-* catch real defects; clang-analyzer
+# does path-sensitive checks (null derefs, leaks, use-after-free).
+#
+# Disabled on purpose:
+#  - DeprecatedOrUnsafeBufferHandling wants C11 Annex K (memcpy_s ...),
+#    which glibc and musl do not implement. Bounds are checked by hand.
+#  - reserved-identifier flags `#define _GNU_SOURCE`, which is the
+#    documented way to request GNU/Linux APIs (ppoll, accept4).
+#  - easily-swappable-parameters is noisy for (buf, size) style APIs.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-non-const-parameter,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -bugprone-reserved-identifier,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-assignment-in-if-condition,
+  -cert-err33-c,
+  -misc-include-cleaner
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'src/.*'
