@@ -23,9 +23,12 @@ static char g_sock[256];
 static int connect_client(const char *path)
 {
     struct sockaddr_un a;
+    size_t len = strlen(path);
+    if (len >= sizeof(a.sun_path))
+        return -1;
     memset(&a, 0, sizeof(a));
     a.sun_family = AF_UNIX;
-    strncpy(a.sun_path, path, sizeof(a.sun_path) - 1);
+    memcpy(a.sun_path, path, len + 1);
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return -1;
