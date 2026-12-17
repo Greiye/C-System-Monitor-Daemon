@@ -7,7 +7,7 @@
 # Logs:     journalctl -u sysmon -f
 [Unit]
 Description=sysmon-c system monitor daemon
-Documentation=https://github.com/Greiye/sysmon-c
+Documentation=https://github.com/Greiye/C-System-Monitor-Daemon
 
 [Service]
 # Type=notify: systemd waits for our READY=1 before calling the unit
