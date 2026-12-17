@@ -1,5 +1,7 @@
 # sysmon-c
 
+[![CI](https://github.com/Greiye/C-System-Monitor-Daemon/actions/workflows/ci.yml/badge.svg)](https://github.com/Greiye/C-System-Monitor-Daemon/actions/workflows/ci.yml)
+
 A small Linux system monitor daemon in C11. It samples CPU, memory, load
 average and uptime from `/proc`, logs every sample, and serves the latest one
 on a Unix domain socket. It runs under systemd with `Type=notify`, a watchdog
