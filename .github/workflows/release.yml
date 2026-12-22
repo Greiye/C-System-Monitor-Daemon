@@ -1,0 +1,28 @@
+name: Release
+
+# Push a tag such as v0.1.0 to publish the .deb and .tar.gz as a GitHub
+# release. The tag must match project(VERSION) in CMakeLists.txt.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the CMake version
+        run: |
+          want=$(sed -n 's/^project(sysmon-c VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ "v$want" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != v$want"; exit 1; }
+      - run: make package
+      - run: make test TYPE=Release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --generate-notes \
+            build-pkg/sysmon-c_*.deb build-pkg/sysmon-c-*.tar.gz
