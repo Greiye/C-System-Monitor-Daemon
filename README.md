@@ -30,7 +30,10 @@ between two readings of cumulative counters.
 - `SIGTERM`/`SIGINT` for clean shutdown, `SIGHUP` to reopen the log file
 - systemd `Type=notify`: `READY=1`, `WATCHDOG=1`, `STOPPING=1`
 - No dynamic allocation, no dependencies beyond libc
-- 40+ unit tests plus an end-to-end test of the real binary
+- About 50 unit tests, an end-to-end test of the real binary, and a
+  libFuzzer harness for the parsers (90% line coverage, gated in CI)
+- Hardened build (PIE, full RELRO, stack protector, `_FORTIFY_SOURCE=3`,
+  CET) and a `.deb` that is installed and run under real systemd in CI
 
 ## Architecture
 
@@ -72,7 +75,8 @@ between two readings of cumulative counters.
 | `src/sysmonctl.c` | Command-line client |
 
 Design choices and the alternatives that were rejected are written up in
-[docs/adr/0001-design.md](docs/adr/0001-design.md).
+[docs/adr/0001-design.md](docs/adr/0001-design.md); hardening, fuzzing and
+packaging in [docs/adr/0002-hardening-packaging.md](docs/adr/0002-hardening-packaging.md).
 
 ## Build and test
 
@@ -85,7 +89,20 @@ make valgrind      # memory check under Valgrind
 make tidy          # clang-tidy static analysis
 make cppcheck      # second static analyzer
 make format-check  # clang-format
+make coverage      # gcovr line coverage, fails under 88 %
+make fuzz          # libFuzzer on the parsers for 60 s (clang)
+make bench         # micro-benchmarks, see "Benchmarks"
+make overhead      # CPU and memory cost of the running daemon
+make package       # .deb and .tar.gz in build-pkg/
 ```
+
+CI runs all of these on every push and pull request: GCC and Clang in
+Debug and Release with `-Werror`, ASan+UBSan, Valgrind, clang-tidy,
+cppcheck, clang-format, shellcheck, a coverage gate, two minutes of
+fuzzing, the systemd sandbox score, and a package job that installs the
+`.deb`, starts the service with `systemctl`, reads it with `sysmonctl`,
+reloads, restarts and removes it. Pushing a `v*` tag publishes the
+`.deb` as a GitHub release (`.github/workflows/release.yml`).
 
 Or with CMake directly:
 
@@ -115,17 +132,29 @@ ctest --test-dir build --output-on-failure
 
 ## Install as a systemd service
 
+From a package (Debian, Ubuntu):
+
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
-sudo cmake --install build            # /usr/local/bin + the unit file
-sudo systemctl daemon-reload
-sudo systemctl enable --now sysmon
-journalctl -u sysmon -f               # live samples
+make package
+sudo apt install ./build-pkg/sysmon-c_0.1.0_amd64.deb
+sudo systemctl enable --now sysmon    # the package does not auto-start it
 sudo sysmonctl                        # latest sample over the socket
-systemd-analyze security sysmon       # see the sandbox score
+journalctl -u sysmon -f               # live samples
+man sysmond
 ```
 
-The unit (`systemd/sysmon.service`) runs as a throwaway `DynamicUser`, with
+Removing the package stops and disables the service. From source:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+sudo cmake --install build            # /usr/local/bin, unit, man pages
+sudo systemctl daemon-reload
+sudo systemctl enable --now sysmon
+systemd-analyze security sysmon       # sandbox score: 0.7 "SAFE"
+```
+
+The unit (generated from `systemd/sysmon.service.in`, so `ExecStart`
+matches the install prefix) runs as a throwaway `DynamicUser`, with
 no capabilities, a read-only filesystem, no network except Unix sockets, and
 a syscall filter. If the main loop ever hangs, the watchdog restarts it.
 
@@ -139,10 +168,50 @@ a syscall filter. If the main loop ever hangs, the watchdog restarts it.
   tested without touching `/proc`.
 - **Fixtures** (`tests/fixtures/proc`): a fake `/proc` tree for the real file
   reader.
+- **Fuzzing** (`tests/fuzz_parse.c`): libFuzzer feeds random bytes to
+  every parser and the formatter under ASan+UBSan and checks their
+  contracts (finite non-negative numbers, CPU % within 0..100, one whole
+  line or `-ENOSPC`). Its first run found two real bugs, both fixed with
+  regression tests in `test_metrics.c`: counter sums that wrap past 2^64
+  gave a plausible but wrong CPU %, and counters above 2^53 rounded to
+  100.00000000000001 %.
 - **End to end** (`tests/integration.sh`): starts the real `sysmond`, reads
   it with `sysmonctl`, rotates the log with `SIGHUP`, stops it with `SIGTERM`
   and checks the exit code and socket cleanup, and checks the `sd_notify`
   messages with a fake systemd listener.
+
+## Benchmarks
+
+`make bench` times each step of one sample in a tight loop.
+`make overhead` runs the real daemon at a 1 s interval (5x the default
+rate) for 60 s and reads the kernel's accounting for it. Numbers below
+are from a 4-vCPU cloud VM (Intel Xeon 2.8 GHz, Linux 6.18, GCC 13,
+Release build). CI prints the same report for its runner in the job
+summary.
+
+| Step | Time per call |
+|------|---------------|
+| `parse_stat` | 130 ns |
+| `parse_meminfo` | 76 ns |
+| `parse_loadavg` | 166 ns |
+| `parse_uptime` | 69 ns |
+| `format_json` (one line) | 1.1 µs |
+| full sample: read 4 `/proc` files + parse | 16.3 µs |
+| full sample + JSON line | 17.9 µs |
+
+| Running daemon, 1 s interval, 60 s | Result |
+|------|--------|
+| CPU | 10.8 ms over 61 samples, 0.018 % of one core |
+| CPU per wake-up (sample, log write, socket poll) | 177 µs |
+| Memory (RSS, and peak) | 1.8 MB |
+| System calls per sample (`strace -c`) | 18 (56 more at startup) |
+
+Most of a sample is the kernel generating `/proc` text, not our parsing:
+the four parsers together take under 0.5 µs of the 16 µs. The 18 system
+calls are `open`/`read`/`read`/`close` for each of four files plus the
+log `write` and `ppoll`. Keeping the four descriptors open and using
+`pread(fd, buf, n, 0)` would cut that to about 6, which is the next
+optimization if this ever runs at a high rate.
 
 ## ESP32 port
 

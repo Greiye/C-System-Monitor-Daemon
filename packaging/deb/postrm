@@ -1,0 +1,7 @@
+#!/bin/sh
+# postrm: the unit file is gone; let systemd forget it.
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+exit 0

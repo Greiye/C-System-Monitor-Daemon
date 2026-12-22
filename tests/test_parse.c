@@ -144,6 +144,27 @@ TEST(uptime_garbage)
     CHECK_EQ_INT(sysmon_parse_uptime("abc", &up), -EINVAL);
 }
 
+TEST(all_parsers_reject_null)
+{
+    sysmon_mem_info m;
+    sysmon_load_avg l;
+    double up;
+    CHECK_EQ_INT(sysmon_parse_meminfo(NULL, &m), -EINVAL);
+    CHECK_EQ_INT(sysmon_parse_meminfo("MemTotal: 1 kB\n", NULL), -EINVAL);
+    CHECK_EQ_INT(sysmon_parse_loadavg(NULL, &l), -EINVAL);
+    CHECK_EQ_INT(sysmon_parse_loadavg("0.1 0.2 0.3 1/2 3", NULL), -EINVAL);
+    CHECK_EQ_INT(sysmon_parse_uptime(NULL, &up), -EINVAL);
+    CHECK_EQ_INT(sysmon_parse_uptime("1.0 2.0", NULL), -EINVAL);
+}
+
+TEST(doubles_reject_out_of_range)
+{
+    /* strtod sets ERANGE; a parse must fail, not store HUGE_VAL. */
+    double up = 5.0;
+    CHECK_EQ_INT(sysmon_parse_uptime("1e999 0", &up), -EINVAL);
+    CHECK_NEAR(up, 5.0, 0);
+}
+
 int main(void)
 {
     RUN(stat_full_line);
@@ -161,5 +182,7 @@ int main(void)
     RUN(loadavg_truncated);
     RUN(uptime_ok);
     RUN(uptime_garbage);
+    RUN(all_parsers_reject_null);
+    RUN(doubles_reject_out_of_range);
     return minitest_report();
 }

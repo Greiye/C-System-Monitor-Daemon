@@ -1,0 +1,19 @@
+.TH SYSMONCTL 1 "December 2026" "sysmon-c 0.1.0" "User Commands"
+.SH NAME
+sysmonctl \- print the latest sample from a running sysmond
+.SH SYNOPSIS
+.B sysmonctl
+.RI [ SOCKET_PATH ]
+.SH DESCRIPTION
+.B sysmonctl
+connects to the Unix socket of
+.BR sysmond (8),
+reads the one line the daemon sends, prints it and exits. The default
+socket is
+.IR /run/sysmon/sysmon.sock ,
+which the packaged service makes readable by root only.
+.SH EXIT STATUS
+0 on success, 1 if the socket cannot be reached or read, 2 on a usage
+error.
+.SH SEE ALSO
+.BR sysmond (8)

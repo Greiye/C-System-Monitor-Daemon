@@ -1,0 +1,13 @@
+#!/bin/sh
+# postinst: make systemd see the new or updated unit. The service is not
+# enabled automatically: a monitor is opt-in. To start it:
+#   sudo systemctl enable --now sysmon
+set -e
+if [ "$1" = "configure" ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    # On upgrade, restart a running service so it runs the new binary.
+    if [ -n "$2" ] && systemctl is-active --quiet sysmon.service; then
+        systemctl restart sysmon.service || true
+    fi
+fi
+exit 0

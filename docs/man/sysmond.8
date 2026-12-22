@@ -1,0 +1,67 @@
+.TH SYSMOND 8 "December 2026" "sysmon-c 0.1.0" "System Administration"
+.SH NAME
+sysmond \- small /proc system monitor daemon
+.SH SYNOPSIS
+.B sysmond
+.RI [ options ]
+.SH DESCRIPTION
+.B sysmond
+samples CPU usage, memory, load average and uptime from
+.I /proc
+at a fixed interval, writes each sample as one line to standard output or a
+log file, and serves the latest sample on a Unix domain socket. It stays in
+the foreground and speaks the systemd notify protocol
+(READY=1, WATCHDOG=1, STOPPING=1) when started with
+.BR Type=notify .
+.SH OPTIONS
+.TP
+.BR \-i ", " \-\-interval " " \fISEC\fR
+Seconds between samples, 1 to 3600. Default 5.
+.TP
+.BR \-s ", " \-\-socket " " \fIPATH\fR
+Unix socket path. Default
+.IR /run/sysmon/sysmon.sock .
+.TP
+.BR \-S ", " \-\-no\-socket
+Do not open a socket.
+.TP
+.BR \-l ", " \-\-log " " \fIPATH\fR
+Append samples to a file instead of standard output.
+.B SIGHUP
+reopens it.
+.TP
+.BR \-f ", " \-\-format " " \fIFMT\fR
+.B text
+(key=value) or
+.B json
+(JSON Lines). Default text.
+.TP
+.BR \-r ", " \-\-proc\-root " " \fIDIR\fR
+Read the /proc files from another directory.
+.TP
+.BR \-n ", " \-\-count " " \fIN\fR
+Exit after N samples. Default 0, run forever.
+.TP
+.BR \-h ", " \-\-help
+Show usage.
+.TP
+.BR \-V ", " \-\-version
+Show the version.
+.SH SIGNALS
+.TP
+.BR SIGTERM ", " SIGINT
+Stop cleanly, remove the socket, exit 0.
+.TP
+.B SIGHUP
+Reopen the log file (for logrotate).
+.SH EXIT STATUS
+0 on a clean stop, 1 on a runtime error, 2 on a usage error.
+.SH FILES
+.TP
+.I /usr/lib/systemd/system/sysmon.service
+The sandboxed systemd unit. Enable it with
+.BR "systemctl enable \-\-now sysmon" .
+.SH SEE ALSO
+.BR sysmonctl (1),
+.BR systemd.service (5),
+.BR proc (5)

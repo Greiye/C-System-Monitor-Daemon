@@ -27,6 +27,23 @@ set -e
 [[ $rc -eq 2 ]] || fail "bad usage exit code $rc, want 2"
 ok "bad usage exits 2"
 
+# 1b. --help and --version go to stdout and exit 0
+"$SYSMOND" --help | grep -q -- '--interval' || fail "--help output"
+"$SYSMOND" --version | grep -qE '^sysmond [0-9]+\.[0-9]+\.[0-9]+$' || fail "--version output"
+ok "--help and --version"
+
+# 1c. sysmonctl: usage errors exit 2, an unreachable socket exits 1
+set +e
+"$SYSMONCTL" --help 2>/dev/null; rc_help=$?
+"$SYSMONCTL" a b 2>/dev/null; rc_args=$?
+"$SYSMONCTL" "/tmp/$(printf 'x%.0s' $(seq 120))" 2>/dev/null; rc_long=$?
+"$SYSMONCTL" "$TMP/missing.sock" 2>/dev/null; rc_missing=$?
+set -e
+[[ $rc_help -eq 2 && $rc_args -eq 2 && $rc_long -eq 2 ]] ||
+    fail "sysmonctl usage exit codes: $rc_help $rc_args $rc_long, want 2 2 2"
+[[ $rc_missing -eq 1 ]] || fail "sysmonctl on a missing socket exited $rc_missing, want 1"
+ok "sysmonctl error exit codes"
+
 # 2. --count with --no-socket prints N lines and exits 0
 out=$("$SYSMOND" --no-socket --count 2 --interval 1 --proc-root "$FIX/proc")
 [[ $(printf '%s\n' "$out" | wc -l) -eq 2 ]] || fail "expected 2 lines, got: $out"
