@@ -89,8 +89,10 @@ include(GNUInstallDirs)
 # systemd looks in both /usr/lib/systemd/system and
 # /usr/local/lib/systemd/system, so a path under the prefix works for the
 # .deb (prefix /usr) and for "cmake --install" (prefix /usr/local) alike.
-set(SYSMON_SYSTEMD_UNITDIR "${CMAKE_INSTALL_PREFIX}/lib/systemd/system"
-    CACHE PATH "Where to install sysmon.service")
+# Relative on purpose: an absolute DESTINATION bypasses CPack's staging
+# directory, so the TGZ generator would try to write into the real /usr.
+set(SYSMON_SYSTEMD_UNITDIR "lib/systemd/system"
+    CACHE STRING "sysmon.service directory, relative to the install prefix")
 # The unit's ExecStart must name the installed binary, so it is generated.
 set(SYSMON_FULL_BINDIR "${CMAKE_INSTALL_FULL_BINDIR}")
 configure_file(systemd/sysmon.service.in sysmon.service @ONLY)
