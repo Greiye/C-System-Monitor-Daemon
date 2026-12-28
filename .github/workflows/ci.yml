@@ -168,6 +168,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the daemon
         run: |
+          . "$IDF_PATH/export.sh"   # puts cmake on PATH
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j --target sysmond
       - name: Install QEMU for ESP32

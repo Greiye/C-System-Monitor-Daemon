@@ -85,8 +85,8 @@ int sysmon_config_parse(sysmon_config *cfg, int argc, char **argv)
 
     int c;
     unsigned long v;
-    while ((c = getopt_long(argc, argv, "i:s:Sl:f:r:e:n:hV", longopts,
-                            NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "i:s:Sl:f:r:e:n:hV", longopts, NULL)) !=
+           -1) {
         switch (c) {
         case 'i':
             if (parse_ulong(optarg, 1, 3600, &v) != 0) {

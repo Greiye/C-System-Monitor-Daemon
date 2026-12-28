@@ -27,13 +27,13 @@
 #define SYSMON_ESP32_STALE_MS 5000
 
 typedef struct {
-    char path[PATH_MAX];        /* serial device, e.g. /dev/ttyUSB0      */
-    int fd;                     /* -1 while the board is disconnected    */
-    int64_t stale_ms;           /* SYSMON_ESP32_STALE_MS; tests lower it */
+    char path[PATH_MAX];         /* serial device, e.g. /dev/ttyUSB0      */
+    int fd;                      /* -1 while the board is disconnected    */
+    int64_t stale_ms;            /* SYSMON_ESP32_STALE_MS; tests lower it */
     char line[SYSMON_FRAME_MAX]; /* frame being received, from its '$'    */
-    size_t line_len;            /* 0 = waiting for the next '$'          */
-    sysmon_frame latest;        /* newest valid frame                    */
-    int64_t latest_ms;          /* monotonic time it arrived             */
+    size_t line_len;             /* 0 = waiting for the next '$'          */
+    sysmon_frame latest;         /* newest valid frame                    */
+    int64_t latest_ms;           /* monotonic time it arrived             */
     bool have_frame;
     unsigned long bad_frames; /* started with '$' but failed to decode */
 } sysmon_esp32_ctx;
