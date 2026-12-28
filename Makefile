@@ -6,6 +6,10 @@ TYPE  ?= Debug
 .PHONY: all test asan tidy format format-check valgrind cppcheck coverage \
         fuzz bench overhead package clean
 
+# Everything clang-format owns, the firmware included.
+FORMAT_FILES = src/*.c src/*.h tests/*.c tests/*.h bench/*.c \
+               firmware/esp32/main/*.c firmware/esp32/main/*.h
+
 all:
 	cmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=$(TYPE)
 	cmake --build $(BUILD) -j
@@ -20,13 +24,13 @@ asan:
 	ctest --test-dir build-asan --output-on-failure
 
 tidy: all
-	clang-tidy -p $(BUILD) src/*.c bench/*.c
+	clang-tidy -p $(BUILD) src/*.c bench/*.c firmware/esp32/main/cpu_track.c
 
 format:
-	clang-format -i src/*.c src/*.h tests/*.c tests/*.h bench/*.c
+	clang-format -i $(FORMAT_FILES)
 
 format-check:
-	clang-format --dry-run --Werror src/*.c src/*.h tests/*.c tests/*.h bench/*.c
+	clang-format --dry-run --Werror $(FORMAT_FILES)
 
 # Valgrind cannot run sanitizer builds, so it gets its own build dir.
 valgrind:
@@ -45,7 +49,8 @@ cppcheck:
 	cppcheck --enable=warning,style,performance,portability --std=c11 \
 	  --error-exitcode=1 --inline-suppr --suppress=missingIncludeSystem \
 	  --suppress=constParameterCallback -DFIXTURES_DIR='"tests/fixtures"' \
-	  -I src src tests bench
+	  -I src -I firmware/esp32/main src tests bench \
+	  firmware/esp32/main/cpu_track.c
 
 # Line and branch coverage of src/ from the whole test suite (gcovr).
 # Fails if line coverage drops under COVERAGE_MIN percent.
@@ -61,10 +66,14 @@ coverage:
 FUZZ_SECONDS ?= 60
 fuzz:
 	CC=clang cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=Debug -DSYSMON_FUZZ=ON
-	cmake --build build-fuzz -j --target fuzz_parse
+	cmake --build build-fuzz -j --target fuzz_parse fuzz_frame
 	mkdir -p build-fuzz/corpus && cp tests/fuzz_corpus/* build-fuzz/corpus/
 	build-fuzz/fuzz_parse -max_total_time=$(FUZZ_SECONDS) -max_len=4096 \
 	  -artifact_prefix=build-fuzz/ build-fuzz/corpus
+	mkdir -p build-fuzz/corpus_frame
+	cp tests/fuzz_corpus_frame/* build-fuzz/corpus_frame/
+	build-fuzz/fuzz_frame -max_total_time=$(FUZZ_SECONDS) -max_len=512 \
+	  -artifact_prefix=build-fuzz/ build-fuzz/corpus_frame
 
 # Micro-benchmarks (Release) and the running daemon's CPU and memory cost.
 bench:

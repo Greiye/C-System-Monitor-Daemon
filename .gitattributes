@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Scripts run on Linux, so they keep LF even in a Windows checkout.
+*.sh text eol=lf
+tests/fuzz_corpus_frame/* -text

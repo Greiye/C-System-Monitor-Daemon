@@ -3,3 +3,5 @@ build-*/
 .cache/
 compile_commands.json
 __pycache__/
+firmware/esp32/sdkconfig
+firmware/esp32/sdkconfig.old

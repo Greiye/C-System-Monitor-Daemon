@@ -19,6 +19,7 @@ typedef struct {
     const char *socket_path; /* NULL = no socket server                  */
     const char *log_path;    /* NULL = log to stdout (journald captures) */
     const char *proc_root;   /* where to read /proc files from           */
+    const char *esp32_dev;   /* serial port of an ESP32, NULL = use /proc */
     sysmon_format format;    /* text or json, for log and socket alike   */
     unsigned long count;     /* stop after N samples, 0 = run forever    */
     bool show_help;
