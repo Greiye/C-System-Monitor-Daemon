@@ -39,6 +39,13 @@ reopens it.
 .BR \-r ", " \-\-proc\-root " " \fIDIR\fR
 Read the /proc files from another directory.
 .TP
+.BR \-e ", " \-\-esp32 " " \fIDEV\fR
+Read an ESP32 board running the sysmon firmware on serial port
+.I DEV
+(115200 baud) instead of this machine's
+.IR /proc .
+The daemon reopens the port if the board is unplugged and returns.
+.TP
 .BR \-n ", " \-\-count " " \fIN\fR
 Exit after N samples. Default 0, run forever.
 .TP

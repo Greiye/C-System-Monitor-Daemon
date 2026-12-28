@@ -14,6 +14,7 @@ void sysmon_config_defaults(sysmon_config *cfg)
     cfg->socket_path = SYSMON_DEFAULT_SOCKET;
     cfg->log_path = NULL;
     cfg->proc_root = SYSMON_DEFAULT_PROC;
+    cfg->esp32_dev = NULL;
     cfg->format = SYSMON_FMT_TEXT;
     cfg->count = 0;
     cfg->show_help = false;
@@ -35,6 +36,8 @@ void sysmon_config_usage(void *out, const char *prog)
         "                        SIGHUP reopens it, for logrotate\n"
         "  -f, --format FMT      text or json (default text)\n"
         "  -r, --proc-root DIR   read /proc files from DIR (default /proc)\n"
+        "  -e, --esp32 DEV       read an ESP32 board on serial port DEV\n"
+        "                        instead of this machine's /proc\n"
         "  -n, --count N         exit after N samples (default 0 = forever)\n"
         "  -h, --help            show this help\n"
         "  -V, --version         show the version\n",
@@ -65,6 +68,7 @@ int sysmon_config_parse(sysmon_config *cfg, int argc, char **argv)
         {"log", required_argument, NULL, 'l'},
         {"format", required_argument, NULL, 'f'},
         {"proc-root", required_argument, NULL, 'r'},
+        {"esp32", required_argument, NULL, 'e'},
         {"count", required_argument, NULL, 'n'},
         {"help", no_argument, NULL, 'h'},
         {"version", no_argument, NULL, 'V'},
@@ -81,7 +85,7 @@ int sysmon_config_parse(sysmon_config *cfg, int argc, char **argv)
 
     int c;
     unsigned long v;
-    while ((c = getopt_long(argc, argv, "i:s:Sl:f:r:n:hV", longopts, NULL)) !=
+    while ((c = getopt_long(argc, argv, "i:s:Sl:f:r:e:n:hV", longopts, NULL)) !=
            -1) {
         switch (c) {
         case 'i':
@@ -108,6 +112,9 @@ int sysmon_config_parse(sysmon_config *cfg, int argc, char **argv)
             break;
         case 'r':
             cfg->proc_root = optarg;
+            break;
+        case 'e':
+            cfg->esp32_dev = optarg;
             break;
         case 'n':
             if (parse_ulong(optarg, 0, 1000000000UL, &v) != 0) {

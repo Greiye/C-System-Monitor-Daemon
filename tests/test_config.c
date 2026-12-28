@@ -18,6 +18,7 @@ TEST(defaults)
     CHECK_EQ_INT(c.interval_s, 5);
     CHECK(strcmp(c.socket_path, SYSMON_DEFAULT_SOCKET) == 0);
     CHECK(c.log_path == NULL);
+    CHECK(c.esp32_dev == NULL);
     CHECK_EQ_INT(c.format, SYSMON_FMT_TEXT);
     CHECK_EQ_INT(c.count, 0);
 }
@@ -35,6 +36,15 @@ TEST(all_options)
     CHECK_EQ_INT(c.format, SYSMON_FMT_JSON);
     CHECK(strcmp(c.proc_root, "/tmp/p") == 0);
     CHECK_EQ_INT(c.count, 3);
+}
+
+TEST(esp32_device)
+{
+    ARGV("--esp32", "/dev/ttyUSB0");
+    sysmon_config c;
+    sysmon_config_defaults(&c);
+    CHECK_EQ_INT(sysmon_config_parse(&c, argc, argv), 0);
+    CHECK(c.esp32_dev != NULL && strcmp(c.esp32_dev, "/dev/ttyUSB0") == 0);
 }
 
 TEST(no_socket)
@@ -87,6 +97,7 @@ int main(void)
 {
     RUN(defaults);
     RUN(all_options);
+    RUN(esp32_device);
     RUN(no_socket);
     RUN(bad_interval_values);
     RUN(bad_format_and_stray_argument);

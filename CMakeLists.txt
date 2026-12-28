@@ -70,7 +70,8 @@ endif()
 
 # Portable core: no sockets, no signals. This is what an ESP32 port reuses.
 add_library(sysmon_core STATIC
-    src/parse.c src/metrics.c src/format.c src/proc_source.c src/config.c)
+    src/parse.c src/metrics.c src/format.c src/proc_source.c src/config.c
+    src/frame.c src/esp32_source.c)
 target_include_directories(sysmon_core PUBLIC src)
 
 # Linux daemon pieces.
@@ -134,7 +135,7 @@ include(CPack)
 enable_testing()
 set(FIXTURES ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
 
-foreach(t parse metrics format proc_source config)
+foreach(t parse metrics format proc_source config frame esp32_source)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sysmon_core m)
     target_compile_definitions(test_${t} PRIVATE FIXTURES_DIR="${FIXTURES}")
@@ -145,15 +146,34 @@ add_executable(test_server tests/test_server.c src/server.c)
 target_include_directories(test_server PRIVATE src)
 add_test(NAME server COMMAND test_server)
 
+# Board side of the ESP32 source. cpu_track.c is firmware code without any
+# ESP-IDF headers, so the host can test it and the simulated board can use it.
+set(FIRMWARE ${CMAKE_CURRENT_SOURCE_DIR}/firmware/esp32/main)
+add_executable(test_cpu_track tests/test_cpu_track.c ${FIRMWARE}/cpu_track.c)
+target_include_directories(test_cpu_track PRIVATE ${FIRMWARE})
+target_link_libraries(test_cpu_track PRIVATE m)
+add_test(NAME cpu_track COMMAND test_cpu_track)
+
+add_executable(esp32_sim tests/esp32_sim.c ${FIRMWARE}/cpu_track.c)
+target_include_directories(esp32_sim PRIVATE ${FIRMWARE})
+target_link_libraries(esp32_sim PRIVATE sysmon_core)
+add_test(NAME esp32_integration
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/esp32_integration.sh
+                 $<TARGET_FILE:sysmond> $<TARGET_FILE:sysmonctl>
+                 $<TARGET_FILE:esp32_sim>)
+
 # Fuzzing the parsers (clang -fsanitize=fuzzer). Run: make fuzz
 if(SYSMON_FUZZ)
     add_executable(fuzz_parse tests/fuzz_parse.c src/parse.c src/format.c
                               src/metrics.c)
-    target_include_directories(fuzz_parse PRIVATE src)
-    target_compile_options(fuzz_parse PRIVATE
-        -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -g)
-    target_link_options(fuzz_parse PRIVATE -fsanitize=fuzzer,address,undefined)
-    target_link_libraries(fuzz_parse PRIVATE m)
+    add_executable(fuzz_frame tests/fuzz_frame.c src/frame.c)
+    foreach(f fuzz_parse fuzz_frame)
+        target_include_directories(${f} PRIVATE src)
+        target_compile_options(${f} PRIVATE
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -g)
+        target_link_options(${f} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_libraries(${f} PRIVATE m)
+    endforeach()
 endif()
 
 add_test(NAME integration

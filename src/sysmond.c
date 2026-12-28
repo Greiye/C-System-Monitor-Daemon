@@ -8,6 +8,7 @@
  *     ppoll() on the listening socket, with a timeout = time to next sample
  *     - timeout expired  -> take a sample, log it, keep it for clients
  *     - socket readable  -> send the latest sample to each waiting client
+ *     - serial readable  -> (--esp32) take in the board's newest frame
  *     - signal arrived   -> SIGTERM/SIGINT: leave the loop; SIGHUP: reopen log
  *   tell systemd STOPPING -> close socket -> exit 0
  *
@@ -30,6 +31,7 @@
 #include <time.h>
 
 #include "config.h"
+#include "esp32_source.h"
 #include "format.h"
 #include "metrics.h"
 #include "notify.h"
@@ -116,6 +118,31 @@ static FILE *open_log(const char *path)
     return f;
 }
 
+/* Storage for whichever platform layer the options select. */
+typedef struct {
+    sysmon_proc_ctx proc;
+    sysmon_esp32_ctx esp32;
+} source_storage;
+
+/* Wire up the platform layer: Linux /proc, or a board on a serial port. */
+static int open_source(const sysmon_config *cfg, sysmon_source *src,
+                       source_storage *st)
+{
+    int rc;
+    st->esp32.fd = -1;
+    if (cfg->esp32_dev != NULL) {
+        rc = sysmon_esp32_source_init(src, &st->esp32, cfg->esp32_dev);
+        if (rc != 0)
+            fprintf(stderr, "sysmond: esp32 %s: %s\n", cfg->esp32_dev,
+                    strerror(-rc));
+    } else {
+        rc = sysmon_proc_source_init(src, &st->proc, cfg->proc_root);
+        if (rc != 0)
+            fprintf(stderr, "sysmond: proc root: %s\n", strerror(-rc));
+    }
+    return rc;
+}
+
 static int run(const sysmon_config *cfg)
 {
     sigset_t poll_mask;
@@ -125,19 +152,18 @@ static int run(const sysmon_config *cfg)
         return 1;
     }
 
-    /* Wire up the platform layer: here, Linux /proc. */
     sysmon_source src;
-    sysmon_proc_ctx proc_ctx;
-    if ((rc = sysmon_proc_source_init(&src, &proc_ctx, cfg->proc_root)) != 0) {
-        fprintf(stderr, "sysmond: proc root: %s\n", strerror(-rc));
+    source_storage storage;
+    if (open_source(cfg, &src, &storage) != 0)
         return 1;
-    }
     sysmon_sampler sampler;
     sysmon_sampler_init(&sampler, &src);
 
     FILE *log = open_log(cfg->log_path);
-    if (log == NULL)
+    if (log == NULL) {
+        sysmon_esp32_close(&storage.esp32);
         return 1;
+    }
 
     sysmon_server srv = {.listen_fd = -1, .path = ""};
     if (cfg->socket_path != NULL) {
@@ -147,6 +173,7 @@ static int run(const sysmon_config *cfg)
                     strerror(-rc));
             if (log != stdout)
                 fclose(log);
+            sysmon_esp32_close(&storage.esp32);
             return 1;
         }
     }
@@ -164,6 +191,14 @@ static int run(const sysmon_config *cfg)
 
     const int64_t interval_ms = (int64_t)cfg->interval_s * 1000;
     int64_t next_sample = now_ms(); /* first sample immediately */
+    if (cfg->esp32_dev != NULL) {
+        /* A board needs a moment to send its first frame. The loop samples
+         * as soon as one arrives; this is only the deadline for giving up
+         * and logging that it is silent. */
+        next_sample += interval_ms < SYSMON_ESP32_STALE_MS
+                           ? interval_ms
+                           : SYSMON_ESP32_STALE_MS;
+    }
     unsigned long taken = 0;
     int exit_code = 0;
 
@@ -214,9 +249,13 @@ static int run(const sysmon_config *cfg)
         struct timespec timeout = {.tv_sec = (time_t)(wait / 1000),
                                    .tv_nsec = (long)(wait % 1000) * 1000000L};
 
-        struct pollfd pfd = {.fd = srv.listen_fd, .events = POLLIN};
-        /* A negative fd is ignored by poll, so "no socket" just works. */
-        int pr = ppoll(&pfd, 1, &timeout, &poll_mask);
+        struct pollfd pfd[] = {
+            {.fd = srv.listen_fd, .events = POLLIN},
+            {.fd = storage.esp32.fd, .events = POLLIN},
+        };
+        /* A negative fd is ignored by poll, so "no socket" and "no board"
+         * just work. */
+        int pr = ppoll(pfd, sizeof(pfd) / sizeof(pfd[0]), &timeout, &poll_mask);
         if (pr < 0) {
             if (errno == EINTR) {
                 /* A signal ran its handler. Act on the flags. */
@@ -235,12 +274,19 @@ static int run(const sysmon_config *cfg)
             exit_code = 1;
             break;
         }
-        if (pr > 0 && (pfd.revents & POLLIN))
+        if (pfd[0].revents & POLLIN)
             sysmon_server_serve(&srv, latest, latest_len);
+        /* Any event, not only POLLIN: a hang-up must close the port, or
+         * ppoll() would keep reporting it without ever sleeping. The next
+         * sample reports the error and tries to reopen the device. */
+        if (pfd[1].revents != 0 && sysmon_esp32_poll(&storage.esp32) > 0 &&
+            taken == 0)
+            next_sample = now_ms();
     }
 
     sysmon_notify("STOPPING=1");
     sysmon_server_close(&srv);
+    sysmon_esp32_close(&storage.esp32);
     if (log != stdout)
         fclose(log);
     return exit_code;

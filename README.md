@@ -26,12 +26,14 @@ between two readings of cumulative counters.
 
 - Reads `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`
 - Text (`key=value`) or JSON Lines output, to stdout (journald) or a file
+- Reads an ESP32 board over a serial port instead, with `--esp32 DEV`
 - Unix socket server: connect, receive one line, done
 - `SIGTERM`/`SIGINT` for clean shutdown, `SIGHUP` to reopen the log file
 - systemd `Type=notify`: `READY=1`, `WATCHDOG=1`, `STOPPING=1`
 - No dynamic allocation, no dependencies beyond libc
-- About 50 unit tests, an end-to-end test of the real binary, and a
-  libFuzzer harness for the parsers (90% line coverage, gated in CI)
+- Unit tests, end-to-end tests of the real binary, and libFuzzer
+  harnesses for the parsers and the serial decoder (line coverage gated
+  in CI)
 - Hardened build (PIE, full RELRO, stack protector, `_FORTIFY_SOURCE=3`,
   CET) and a `.deb` that is installed and run under real systemd in CI
 
@@ -52,13 +54,13 @@ between two readings of cumulative counters.
           +---------------+-----------------+
           |                                 |
  +--------v---------+              +--------v---------+
- | proc_source.c    |              | (ESP32 source)   |   <- future
- | read /proc files |              | sensors, FreeRTOS|
- +--------+---------+              +------------------+
-          |
- +--------v---------+
- | parse.c          |  pure text parsers, no I/O
- +------------------+
+ | proc_source.c    |              | esp32_source.c   |        ESP32 board
+ | read /proc files |              | read serial port |<-UART- firmware/esp32
+ +--------+---------+              +--------+---------+
+          |                                 |
+ +--------v---------+              +--------v---------+
+ | parse.c          |              | frame.c          |  pure text parsers,
+ +------------------+              +------------------+  no I/O
 ```
 
 | File | Role |
@@ -66,6 +68,8 @@ between two readings of cumulative counters.
 | `src/sysmon.h` | Data types and the `sysmon_source` interface |
 | `src/parse.c` | Parsers for `/proc` text formats (checked with `strtoull`, overflow-safe) |
 | `src/proc_source.c` | `/proc` implementation of `sysmon_source`, handles short reads and `EINTR` |
+| `src/esp32_source.c` | ESP32 implementation of `sysmon_source`: serial port, reconnect, stale data |
+| `src/frame.c` | The UART line format, compiled into the daemon and the firmware |
 | `src/metrics.c` | CPU usage from two samples, memory %, the sampler |
 | `src/format.c` | Text and JSON rendering into a caller buffer |
 | `src/server.c` | Non-blocking Unix socket server |
@@ -73,10 +77,12 @@ between two readings of cumulative counters.
 | `src/config.c` | `getopt_long` option parsing |
 | `src/sysmond.c` | The daemon: event loop and signal handling |
 | `src/sysmonctl.c` | Command-line client |
+| `firmware/esp32/` | ESP-IDF firmware for the board |
 
 Design choices and the alternatives that were rejected are written up in
 [docs/adr/0001-design.md](docs/adr/0001-design.md); hardening, fuzzing and
-packaging in [docs/adr/0002-hardening-packaging.md](docs/adr/0002-hardening-packaging.md).
+packaging in [docs/adr/0002-hardening-packaging.md](docs/adr/0002-hardening-packaging.md);
+the ESP32 link in [docs/adr/0003-esp32-uart.md](docs/adr/0003-esp32-uart.md).
 
 ## Build and test
 
@@ -90,7 +96,7 @@ make tidy          # clang-tidy static analysis
 make cppcheck      # second static analyzer
 make format-check  # clang-format
 make coverage      # gcovr line coverage, fails under 88 %
-make fuzz          # libFuzzer on the parsers for 60 s (clang)
+make fuzz          # libFuzzer, 60 s per harness (clang)
 make bench         # micro-benchmarks, see "Benchmarks"
 make overhead      # CPU and memory cost of the running daemon
 make package       # .deb and .tar.gz in build-pkg/
@@ -99,7 +105,7 @@ make package       # .deb and .tar.gz in build-pkg/
 CI runs all of these on every push and pull request: GCC and Clang in
 Debug and Release with `-Werror`, ASan+UBSan, Valgrind, clang-tidy,
 cppcheck, clang-format, shellcheck, a coverage gate, two minutes of
-fuzzing, the systemd sandbox score, and a package job that installs the
+fuzzing per harness, the ESP32 firmware booted in QEMU, the systemd sandbox score, and a package job that installs the
 `.deb`, starts the service with `systemctl`, reads it with `sysmonctl`,
 reloads, restarts and removes it. Pushing a `v*` tag publishes the
 `.deb` as a GitHub release (`.github/workflows/release.yml`).
@@ -128,6 +134,7 @@ ctest --test-dir build --output-on-failure
 | `-l, --log PATH` | stdout | Append samples to a file; `SIGHUP` reopens it |
 | `-f, --format FMT` | text | `text` or `json` |
 | `-r, --proc-root DIR` | `/proc` | Read `/proc` files from another directory (tests) |
+| `-e, --esp32 DEV` | | Read an ESP32 on serial port `DEV` instead of `/proc` |
 | `-n, --count N` | 0 (forever) | Exit after N samples |
 
 ## Install as a systemd service
@@ -175,6 +182,7 @@ a syscall filter. If the main loop ever hangs, the watchdog restarts it.
   regression tests in `test_metrics.c`: counter sums that wrap past 2^64
   gave a plausible but wrong CPU %, and counters above 2^53 rounded to
   100.00000000000001 %.
+- **ESP32 without hardware**: three layers, see [ESP32 board](#esp32-board).
 - **End to end** (`tests/integration.sh`): starts the real `sysmond`, reads
   it with `sysmonctl`, rotates the log with `SIGHUP`, stops it with `SIGTERM`
   and checks the exit code and socket cleanup, and checks the `sd_notify`
@@ -213,38 +221,65 @@ log `write` and `ppoll`. Keeping the four descriptors open and using
 `pread(fd, buf, n, 0)` would cut that to about 6, which is the next
 optimization if this ever runs at a high rate.
 
-## ESP32 port
+## ESP32 board
 
-The core was split so it can move to a microcontroller with little change.
+`sysmond` can report on an ESP32 instead of the machine it runs on. The
+firmware in [`firmware/esp32`](firmware/esp32/README.md) sends the board's
+raw readings over UART0 twice a second, and `esp32_source.c` turns them into
+the same four callbacks that `/proc` fills. The sampler, the formats, the
+socket and `sysmonctl` are unchanged.
 
-**What carries over unchanged:** `metrics.c`, `format.c`, `parse.c` (if
-useful) and `sysmon.h`. They are plain C11, use no heap, no POSIX calls and no
-global state.
+```sh
+(cd firmware/esp32 && idf.py -p /dev/ttyUSB0 build flash)
+sysmond --no-socket --interval 2 --esp32 /dev/ttyUSB0
+```
 
-**What gets replaced:**
+| Field | On the ESP32 |
+|-------|--------------|
+| `cpu_percent` | Share of time not spent in the FreeRTOS idle tasks, both cores |
+| `mem_total_kb`, `mem_available_kb` | Heap size and free heap (`MALLOC_CAP_DEFAULT`) |
+| `load1`, `load5`, `load15` | Tasks ready to run at that moment, the same number three times: FreeRTOS keeps no averages |
+| `uptime_s` | `esp_timer_get_time()` |
 
-1. **The source.** Write `esp32_source.c` that fills the same four callbacks:
-   - `read_cpu`: FreeRTOS run-time stats (`uxTaskGetSystemState()` with
-     `configGENERATE_RUN_TIME_STATS`) give per-task run time; the idle tasks'
-     share is idle time, the rest is busy. That maps directly onto the
-     `idle` and `user` fields, so the existing CPU % math works.
-   - `read_mem`: `heap_caps_get_total_size(MALLOC_CAP_DEFAULT)` and
-     `heap_caps_get_free_size(...)` for total and available.
-   - `read_load`: no run queue average exists; report the number of ready
-     tasks, or extend the struct with sensor readings (temperature via the
-     internal sensor driver, supply voltage via ADC, I2C sensors).
-   - `read_uptime`: `esp_timer_get_time() / 1e6`.
-2. **The main loop.** Replace `sysmond.c` with a FreeRTOS task that calls
-   `sysmon_sample()` every interval using `vTaskDelayUntil()` (fixed cadence,
-   the same idea as the monotonic deadline in the Linux loop).
-3. **The transport.** Replace the Unix socket with UART output, an MQTT
-   publish, or a small HTTP handler from `esp_http_server`. `format.c`
-   already renders into a fixed buffer, so it plugs in as is.
-4. **The build.** Add the core files to an ESP-IDF component
-   (`idf_component_register(SRCS metrics.c format.c ...)`).
+A reading is one line with a checksum, so boot messages and line noise on
+the same wire are skipped:
 
-The unit tests for the core keep running on the host, which is how
-embedded teams usually test platform-independent logic.
+```
+$SM1,busy_us,idle_us,mem_total,mem_free,ready_tasks,uptime_ms*CRC16
+```
+
+If the board goes quiet for 5 seconds, samples fail with a logged error
+instead of repeating old values. After an unplug the daemon reopens the
+device by itself; use a `/dev/serial/by-id/...` path so that the name
+survives.
+
+**Testing without hardware**, all of it in CI:
+
+1. `test_frame`, `test_cpu_track` and `test_esp32_source` cover the wire
+   format, the firmware's counter arithmetic and the serial source.
+2. `tests/esp32_sim.c` plays a board on a pseudo-terminal, with noise and
+   counter wrap-around. `tests/esp32_integration.sh` runs the real daemon
+   against it and pulls the plug. Try it by hand:
+   `build/esp32_sim /tmp/ttyESP32 & build/sysmond --no-socket --esp32 /tmp/ttyESP32`
+3. The `firmware` job builds the firmware with ESP-IDF, boots it in
+   Espressif's QEMU and reads it with the real daemon
+   (`firmware/esp32/qemu_test.sh`).
+
+**Under systemd** the packaged unit hides all devices. To use a board there,
+run `sudo systemctl edit sysmon` and add:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/sysmond --socket /run/sysmon/sysmon.sock --esp32 /dev/ttyUSB0
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=/dev/ttyUSB0 r
+SupplementaryGroups=dialout
+```
+
+Not included: sensor values such as temperature or supply voltage. They need
+new fields in `sysmon_snapshot`, and with them in both output formats.
 
 ## License
 
